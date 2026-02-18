@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Estadística Pro - Calculadora Real</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f8fafc; }
+        .input-focus:focus { ring: 2px; ring-color: #4f46e5; outline: none; border-color: transparent; }
+        .tab-btn { transition: all 0.3s ease; }
+        .active-tab { background: #4f46e5; color: white; }
+    </style>
+</head>
+<body class="p-4 sm:p-6 pb-12">
+
+<div class="max-w-md mx-auto space-y-4" id="appContent">
+    <!-- Encabezado -->
+    <div class="flex items-center justify-between">
+        <h1 class="text-xl font-extrabold text-slate-800">Estadística<span class="text-indigo-600">Pro</span></h1>
+        <button onclick="exportToPDF()" class="p-2 bg-white rounded-xl shadow-sm border border-slate-100 text-indigo-600 hover:bg-indigo-50">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+        </button>
+    </div>
+
+    <!-- Modos -->
+    <div class="flex p-1 bg-white rounded-2xl shadow-sm border">
+        <button id="btnNormal" onclick="setMode('normal')" class="tab-btn flex-1 py-3 text-xs font-bold rounded-xl active-tab">Normal (P)</button>
+        <button id="btnInverse" onclick="setMode('inverse')" class="tab-btn flex-1 py-3 text-xs font-bold rounded-xl text-slate-400">Inversa (X)</button>
+    </div>
+
+    <!-- Parámetros -->
+    <div class="bg-white p-5 rounded-3xl shadow-sm border border-slate-100 space-y-4">
+        <div class="grid grid-cols-2 gap-4">
+            <div>
+                <label class="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">Media (μ)</label>
+                <input type="number" id="mu" value="0" step="any" class="w-full p-3 bg-slate-50 rounded-xl border-none ring-1 ring-slate-200 input-focus font-bold">
+            </div>
+            <div>
+                <label class="text-[10px] font-bold text-slate-400 uppercase tracking-widest ml-1">Desv. (σ)</label>
+                <input type="number" id="sigma" value="1" step="any" class="w-full p-3 bg-slate-50 rounded-xl border-none ring-1 ring-slate-200 input-focus font-bold">
+            </div>
+        </div>
+
+        <div id="typeSection" class="space-y-2">
+            <div class="grid grid-cols-3 gap-2">
+                <button onclick="setType('left')" id="typeL" class="py-2 text-[10px] font-bold rounded-lg border-2 border-indigo-600 bg-indigo-50 text-indigo-700">P(X < x)</button>
+                <button onclick="setType('right')" id="typeR" class="py-2 text-[10px] font-bold rounded-lg border-2 border-slate-100 text-slate-400">P(X > x)</button>
+                <button onclick="setType('between')" id="typeB" class="py-2 text-[10px] font-bold rounded-lg border-2 border-slate-100 text-slate-400">P(a < X < b)</button>
+            </div>
+        </div>
+
+        <div id="inputsContainer" class="pt-2">
+            <!-- Inputs dinámicos aquí -->
+        </div>
+
+        <button onclick="calculate()" class="w-full bg-indigo-600 text-white py-4 rounded-2xl font-bold shadow-lg shadow-indigo-200 hover:bg-indigo-700 active:scale-95 transition-all uppercase tracking-widest text-xs">
+            Calcular Resultado
+        </button>
+    </div>
+
+    <!-- Gráfico -->
+    <div class="bg-white p-2 rounded-3xl shadow-sm border border-slate-100">
+        <div class="h-[220px]">
+            <canvas id="normalChart"></canvas>
+        </div>
+    </div>
+
+    <!-- Resultado -->
+    <div class="bg-slate-900 p-6 rounded-[32px] text-white">
+        <p id="resLabel" class="text-slate-400 text-[10px] font-bold uppercase tracking-[2px] mb-1">Probabilidad</p>
+        <div class="flex items-baseline gap-2">
+            <h2 id="resVal" class="text-4xl font-black tracking-tighter tabular-nums">0.5000</h2>
+            <span id="resUnit" class="text-indigo-400 font-bold text-sm">p</span>
+        </div>
+    </div>
+</div>
+
+<script>
+let mode = 'normal';
+let type = 'left';
+let chart = null;
+
+// Matemáticas Core
+function erf(x) {
+    const a = [0.254829592, -0.284496736, 1.421413741, -1.453152027, 1.061405429];
+    const p = 0.3275911;
+    const sign = (x < 0) ? -1 : 1;
+    x = Math.abs(x);
+    const t = 1.0 / (1.0 + p * x);
+    const y = 1.0 - (((((a[4] * t + a[3]) * t) + a[2]) * t + a[1]) * t + a[0]) * t * Math.exp(-x * x);
+    return sign * y;
+}
+
+function cdf(x, m, s) { return 0.5 * (1 + erf((x - m) / (s * Math.sqrt(2)))); }
+function pdf(x, m, s) { return (1 / (s * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * Math.pow((x - m) / s, 2)); }
+
+function ppf(p, m, s) {
+    let low = m - 8 * s, high = m + 8 * s, mid;
+    for (let i = 0; i < 40; i++) {
+        mid = (low + high) / 2;
+        if (cdf(mid, m, s) < p) low = mid;
+        else high = mid;
+    }
+    return mid;
+}
+
+// Control de UI
+function setMode(m) {
+    mode = m;
+    document.getElementById('btnNormal').className = `tab-btn flex-1 py-3 text-xs font-bold rounded-xl ${m==='normal'?'active-tab':'text-slate-400'}`;
+    document.getElementById('btnInverse').className = `tab-btn flex-1 py-3 text-xs font-bold rounded-xl ${m==='inverse'?'active-tab':'text-slate-400'}`;
+    document.getElementById('typeSection').style.display = m === 'normal' ? 'block' : 'none';
+    renderInputs();
+}
+
+function setType(t) {
+    type = t;
+    ['typeL', 'typeR', 'typeB'].forEach(id => {
+        document.getElementById(id).className = "py-2 text-[10px] font-bold rounded-lg border-2 border-slate-100 text-slate-400";
+    });
+    const active = 'type' + t.charAt(0).toUpperCase();
+    document.getElementById(active).className = "py-2 text-[10px] font-bold rounded-lg border-2 border-indigo-600 bg-indigo-50 text-indigo-700";
+    renderInputs();
+}
+
+function renderInputs() {
+    const container = document.getElementById('inputsContainer');
+    if (mode === 'normal') {
+        if (type === 'between') {
+            container.innerHTML = `<div class="grid grid-cols-2 gap-4">
+                <input type="number" id="inA" value="-1" class="p-3 bg-slate-50 rounded-xl ring-1 ring-slate-200 font-bold outline-none">
+                <input type="number" id="inB" value="1" class="p-3 bg-slate-50 rounded-xl ring-1 ring-slate-200 font-bold outline-none">
+            </div><p class="text-[9px] text-center mt-2 text-slate-400 font-bold">RANGO [A, B]</p>`;
+        } else {
+            container.innerHTML = `<input type="number" id="inX" value="0" class="w-full p-3 bg-slate-50 rounded-xl ring-1 ring-slate-200 font-bold outline-none text-center">
+            <p class="text-[9px] text-center mt-2 text-slate-400 font-bold">VALOR DE X</p>`;
+        }
+    } else {
+        container.innerHTML = `<input type="number" id="inP" value="0.95" step="0.01" min="0" max="1" class="w-full p-3 bg-slate-50 rounded-xl ring-1 ring-slate-200 font-bold outline-none text-center">
+        <p class="text-[9px] text-center mt-2 text-slate-400 font-bold">PROBABILIDAD (0 a 1)</p>`;
+    }
+}
+
+function calculate() {
+    const m = parseFloat(document.getElementById('mu').value) || 0;
+    const s = Math.abs(parseFloat(document.getElementById('sigma').value)) || 1;
+    let res = 0, fillStart = 0, fillEnd = 0;
+
+    if (mode === 'normal') {
+        document.getElementById('resLabel').textContent = "Probabilidad Acumulada";
+        document.getElementById('resUnit').textContent = "p";
+        if (type === 'left') {
+            const x = parseFloat(document.getElementById('inX').value);
+            res = cdf(x, m, s);
+            fillStart = m - 4*s; fillEnd = x;
+        } else if (type === 'right') {
+            const x = parseFloat(document.getElementById('inX').value);
+            res = 1 - cdf(x, m, s);
+            fillStart = x; fillEnd = m + 4*s;
+        } else {
+            const a = parseFloat(document.getElementById('inA').value);
+            const b = parseFloat(document.getElementById('inB').value);
+            const xMin = Math.min(a, b), xMax = Math.max(a, b);
+            res = cdf(xMax, m, s) - cdf(xMin, m, s);
+            fillStart = xMin; fillEnd = xMax;
+        }
+        document.getElementById('resVal').textContent = res.toFixed(4);
+    } else {
+        document.getElementById('resLabel').textContent = "Valor Crítico Encontrado";
+        document.getElementById('resUnit').textContent = "x";
+        const p = parseFloat(document.getElementById('inP').value) || 0.5;
+        res = ppf(p, m, s);
+        fillStart = m - 4*s; fillEnd = res;
+        document.getElementById('resVal').textContent = res.toFixed(3);
+    }
+
+    updateChart(m, s, fillStart, fillEnd);
+}
+
+function updateChart(m, s, fStart, fEnd) {
+    const labels = [], data = [], fill = [];
+    // Rango dinámico: 4 desviaciones estándar desde la media
+    const start = m - 4 * s;
+    const end = m + 4 * s;
+    const step = (end - start) / 100;
+
+    for (let i = start; i <= end; i += step) {
+        labels.push(i);
+        const val = pdf(i, m, s);
+        data.push(val);
+        fill.push((i >= fStart && i <= fEnd) ? val : null);
+    }
+
+    if (chart) chart.destroy();
+    const ctx = document.getElementById('normalChart').getContext('2d');
+    chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'Sombreado',
+                    data: fill,
+                    backgroundColor: 'rgba(79, 70, 229, 0.4)',
+                    fill: true,
+                    pointRadius: 0,
+                    borderWidth: 0,
+                    tension: 0.4
+                },
+                {
+                    label: 'Curva',
+                    data: data,
+                    borderColor: '#4f46e5',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    fill: false,
+                    tension: 0.4
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false }, tooltip: { enabled: false } },
+            scales: {
+                x: { 
+                    type: 'linear', 
+                    position: 'bottom',
+                    ticks: { color: '#94a3b8', font: { size: 10 } },
+                    grid: { color: '#f1f5f9' }
+                },
+                y: { display: false }
+            }
+        }
+    });
+}
+
+function exportToPDF() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    doc.setFontSize(18);
+    doc.text("Reporte Estadística Pro", 20, 20);
+    doc.setFontSize(12);
+    doc.text(`Media: ${document.getElementById('mu').value}`, 20, 30);
+    doc.text(`Desviación: ${document.getElementById('sigma').value}`, 20, 40);
+    doc.text(`Resultado: ${document.getElementById('resVal').textContent}`, 20, 50);
+    doc.text(`Fecha: ${new Date().toLocaleDateString()}`, 20, 60);
+    doc.save("resultado_estadistica.pdf");
+}
+
+window.onload = () => { setMode('normal'); calculate(); };
+</script>
+</body>
+</html>
